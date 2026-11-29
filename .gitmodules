@@ -1,4 +1,4 @@
 [submodule "rag-2-ai-training-tool"]
 	path = rag-2-ai-training-tool
 	url = https://github.com/KN-GEST-ongit/rag-2-ai-training-tool.git
-	branch = dev
+	branch = issue-1

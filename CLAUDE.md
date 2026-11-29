@@ -6,22 +6,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Projekt zaliczeniowy z przedmiotu *Uczenie się ze wzmocnieniem* (WEiI PRz, 2026/2027): agent grający w Abalone, uczony TD(λ). Cała dokumentacja, raport i komunikaty są po polsku — pisz po polsku.
 
-Stan: zakończony etap E1 (temat + formalizacja). **Kodu jeszcze nie ma** — środowisko, agenci i eksperymenty to etapy E2–E3 (patrz `README.md`, sekcja *Status*). Brak więc komend build/test; po dodaniu kodu uzupełnij ten plik.
+Stan: zakończony etap E1 (temat + formalizacja), trwa E2. Jest silnik gry z testami; środowisko, agenci i eksperymenty jeszcze nie.
 
-Docelowa struktura repo (z szablonu raportu, sekcja 4.1): `src/`, `experiments/`, `report/`, `results/`, `README.md`. Szablon instrukcji uruchomienia zakłada Pythona z `venv` + `requirements.txt`.
+Kod projektu to pakiet `abalone_rl/` (nie `src/` — tę nazwę zajmuje pakiet narzędzia RAG-2):
+- `abalone_rl/engine/board.py` — plansza 121 pól, generator ruchów (`legal_moves`, `apply_move`), notacja `'E5'` ↔ indeks, `rotate180`. Funkcje działają na zwykłych listach/krotkach, bez stanu.
+- `abalone_rl/engine/game.py` — `GameState` (niemutowalny): plansza, gracz na ruchu, utracone kule, licznik półruchów, wygrana po 6 zbiciach, remis po 200 półruchach. `Move.board` to od razu plansza po ruchu (stan po akcji).
+- Silnik przeniesiono z wcześniejszego projektu (`../abalone wersja pierwsza/rag-2-ai-training-tool-issue-1/src/envs/abalone_structure.py`, z nim też AlphaBeta i stary `WebsocketAbalone` — do wykorzystania przy agencie bazowym).
+
+Testy: `.venv/Scripts/python.exe -m pytest` (pojedynczy: `-m pytest tests/test_engine.py::test_sumito_pushes`).
 
 ## RAG-2 AI training tool (submoduł)
 
-`rag-2-ai-training-tool/` to submoduł gita (gałąź `dev`, https://github.com/KN-GEST-ongit/rag-2-ai-training-tool), czyli trener RL oparty na rl-baselines3-zoo (stable-baselines3 1.5, sb3_contrib 1.5, gym 0.21). Nie edytuj go bez potrzeby: to cudzy kod.
+`rag-2-ai-training-tool/` to submoduł gita (https://github.com/KN-GEST-ongit/rag-2-ai-training-tool), gałąź **`issue-1`** (Python 3.13, Gymnasium 1.2, stable-baselines3 2.7, sb3-contrib 2.7), czyli trener RL oparty na rl-baselines3-zoo. Nie edytuj go bez potrzeby: to cudzy kod. Gałąź `dev` to stara wersja (gym 0.21, SB3 1.5) — nie używamy.
 
-- Po sklonowaniu: `git submodule update --init`; aktualizacja do najnowszego `dev`: `git submodule update --remote`.
-- Środowisko: `.venv` w katalogu głównym, **Python 3.9** (`py -3.9 -m venv .venv`), następnie `pip==21.1.2 setuptools==66 wheel==0.38.0` (stare wersje wymagane przez gym 0.21), `torch==1.11.0` z indeksu CPU (`--extra-index-url https://download.pytorch.org/whl/cpu`), a potem reszta `rag-2-ai-training-tool/requirements.txt` bez linii z torch. Wersja `+cu113` z requirements nie obsługuje GPU RTX 5070 Ti (Blackwell), więc nie ma sensu jej instalować.
+- Po sklonowaniu: `git submodule update --init`; aktualizacja: `git submodule update --remote`.
+- Środowisko: `.venv` w katalogu głównym, **Python 3.13** (`py -3.13 -m venv .venv`), potem `rag-2-ai-training-tool/requirements.txt` z indeksem torcha zmienionym z `cu124` na `cu128` (dopiero cu128 obsługuje GPU RTX 5070 Ti / Blackwell) oraz `pytest`.
 - Uruchamianie (z katalogu `rag-2-ai-training-tool/`, wyniki trafiają do `logs/` i `trained-agents/{ALGO}/{env_id}_{n}/`):
   - `../.venv/Scripts/python.exe train.py --env <EnvId-v0> --algo PPO [--n-timesteps N]`
   - `../.venv/Scripts/python.exe evaluate.py --env <EnvId-v0> --algo PPO --deterministic`
   - `../.venv/Scripts/python.exe enjoy.py --env <EnvId-v0> --algo PPO --deterministic`
-- Środowisko musi być zarejestrowane w rejestrze gym (narzędzie rejestruje własne w `src/__init__.py`, wpis `entry_point='src.envs.<moduł>:<Klasa>'`). Hiperparametry: `hyperparams/{ALGO}.yml`, klucz = id środowiska. Środowiska `Websocket*` dziedziczą po `WebsocketEnv` (`src/envs/web_env.py`) i komunikują się z grą w przeglądarce przez `ws://localhost:<port>/ws/agent/` (JSON).
-- Uwaga: narzędzie zakłada jednoagentowe API gym i algorytmy SB3. Specyfikacja z raportu (TD(λ) na stanach po akcji, interfejs w stylu PettingZoo AEC) wymaga do niego adaptera.
+- Algorytmy: słownik `ALGORITHMS` w `src/utils.py` narzędzia; parser `--algo` budowany jest wewnątrz `train()`, więc własny algorytm (TD(λ)) dopisuje się do słownika z launchera projektu przed wywołaniem `train()`, bez edycji submodułu. Narzędzie woła `Algo(policy=..., env=..., tensorboard_log=..., verbose=..., **hiperparametry)`, `learn`, `save`, `Algo.load(path)` i `predict(obs, deterministic)` (w `evaluate.py` bez env).
+- Środowisko musi być zarejestrowane w rejestrze Gymnasium. Hiperparametry: `hyperparams/{ALGO}.yml` (klucz = id środowiska) albo własny plik przez `--conf-file`. Środowiska `Websocket*` dziedziczą po `WebsocketEnv` (`src/envs/web_env.py`) i komunikują się z grą w przeglądarce przez `ws://localhost:<port>/ws/agent/` (JSON).
+- Szczegóły integracji TD(λ) z SB3 i środowiska z przeciwnikiem: `reports/TD lambda w stable baselines3.md` (pisane pod SB3 1.5 — w SB3 2.x m.in. `policy_aliases` zamiast `policy_base`, Gymnasium: `reset()` zwraca `(obs, info)`, `step()` zwraca `terminated`/`truncated`).
 
 ## Raport (LaTeX)
 
@@ -47,7 +53,7 @@ Implementacja musi być zgodna z raportem; gdy kod wymusza zmianę założeń, z
 **Silnik gry** (przenoszony z wcześniejszego projektu, oddzielony od agenta RL):
 - Plansza: wektor 121 pól (siatka 11×11), 61 pól grywalnych; wartości: `99` ściana, `0` puste, `1` czarne, `-1` białe.
 - Sąsiedztwo jako graf niejawny: 6 kierunków (NW, NE, E, SE, SW, W) = stałe przesunięcia indeksu (±1, ±10, ±11); ściany zastępują sprawdzanie granic.
-- Ruchy grup 1–3 kul: *in-line* i *broadside*; sumito 2:1, **3:1** i 3:2 (sprawdzić, czy generator ruchów obsługuje 3:1). Broadside nie spycha.
+- Ruchy grup 1–3 kul: *in-line* i *broadside*; sumito 2:1, 3:1 i 3:2 (pokryte testami w `tests/test_engine.py`; pozycja startowa ma 44 legalne ruchy). Broadside nie spycha.
 - Koniec: 6 wypchniętych kul albo remis po 200 półruchach.
 
 **Środowisko:** interfejs dla gier turowych dwóch graczy w stylu PettingZoo AEC (nie Gymnasium): obserwacja, lista legalnych ruchów, nagroda dla gracza na ruchu. Zasady gry pokryte testami jednostkowymi. Możliwy start od środka partii (20–60 półruchów) i końcówek (każdy stracił 3–5 kul) z puli pozycji z partii AlphaBeta vs AlphaBeta z ~10% losowych ruchów; harmonogram startów końcówki/środek/start od 60/30/10% do 10/30/60%. Ewaluacja zawsze od pozycji standardowej.
