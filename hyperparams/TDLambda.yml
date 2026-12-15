@@ -1,0 +1,12 @@
+# Agent TD(λ) na stanach po akcji; wartości z raportu (tabela parametrów), α wstępne.
+Abalone-v0:
+  n_timesteps: !!float 2e5
+  policy: MlpPolicy
+  learning_rate: 0.001
+  lambda_: 0.7
+  gamma: 0.99
+  beta: 0.05
+  epsilon: 0.1
+  capture_reward: 0.1
+  draw_reward: 0.0
+  hidden_size: 128

@@ -6,14 +6,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Projekt zaliczeniowy z przedmiotu *Uczenie się ze wzmocnieniem* (WEiI PRz, 2026/2027): agent grający w Abalone, uczony TD(λ). Cała dokumentacja, raport i komunikaty są po polsku — pisz po polsku.
 
-Stan: zakończony etap E1 (temat + formalizacja), trwa E2. Jest silnik gry z testami; środowisko, agenci i eksperymenty jeszcze nie.
+Stan: zakończony etap E1 (temat + formalizacja), trwa E2. Są: silnik gry, agenci bazowi, cechy/Φ, środowisko Gymnasium, pierwsza działająca wersja agenta TD(λ) i skrypt oceny. Brak: etapów treningu (AlphaBeta, gra z samym sobą), startów od środka partii/końcówek, eksperymentów.
 
 Kod projektu to pakiet `abalone_rl/` (nie `src/` — tę nazwę zajmuje pakiet narzędzia RAG-2):
 - `abalone_rl/engine/board.py` — plansza 121 pól, generator ruchów (`legal_moves`, `apply_move`), notacja `'E5'` ↔ indeks, `rotate180`. Funkcje działają na zwykłych listach/krotkach, bez stanu.
 - `abalone_rl/engine/game.py` — `GameState` (niemutowalny): plansza, gracz na ruchu, utracone kule, licznik półruchów, wygrana po 6 zbiciach, remis po 200 półruchach. `Move.board` to od razu plansza po ruchu (stan po akcji).
-- Silnik przeniesiono z wcześniejszego projektu (`../abalone wersja pierwsza/rag-2-ai-training-tool-issue-1/src/envs/abalone_structure.py`, z nim też AlphaBeta i stary `WebsocketAbalone` — do wykorzystania przy agencie bazowym).
+- Silnik przeniesiono z wcześniejszego projektu (`../abalone wersja pierwsza/rag-2-ai-training-tool-issue-1/src/envs/abalone_structure.py`; tam też stary `WebsocketAbalone` do gry w przeglądarce RAG-2).
+- `abalone_rl/agents/baselines.py` — `RandomAgent`, `AlphaBetaAgent(depth)` (negamax + alfa-beta, ocena: kule + centrum + spójność). Wspólny interfejs agenta: `select_move(state) -> Move`.
+- `abalone_rl/features.py` — obserwacja 125 cech z perspektywy gracza (`observation`, odwrotność `decode_observation`), układ kanoniczny (białe: obrót 180°), potencjał Φ (`potential`) ze stałymi `C_MAX=14`, `T_MAX=16`, `L_MAX=16` (wyznaczone przez `experiments/formation_maxima.py`).
+- `abalone_rl/env/` — `AbaloneEnv` (Gymnasium, id `Abalone-v0`, rejestrowane przy imporcie `abalone_rl.env`): krok = ruch agenta + odpowiedź przeciwnika (`opponent`: `"random"`, `"alphabeta2"` lub obiekt agenta, `set_opponent()` między etapami). `action_masks()` (MaskablePPO), `legal_afterstates()` (dla TD(λ): akcja, obserwacja po ruchu, r_ag, terminal, Φ). Akcje: stałe `Discrete(1734)` = pary (grupa w linii, kierunek) w układzie kanonicznym (`env/actions.py`). Nielegalna akcja → `ValueError`. Remis na limicie to `terminated`, nie `truncated`.
+- `abalone_rl/agents/td_lambda.py` — `TDLambda(BaseAlgorithm)`: sieć `ValueNet` (125 → 128 tanh → 1, wyjście liniowe), ślady na każdy parametr bez optymalizatora, wybór ruchu wzorem (2), po ruchu eksploracyjnym pomija aktualizację i zeruje ślady; przegrana po ruchu przeciwnika daje końcową aktualizację ostatniego stanu po akcji. `predict` odtwarza pozycję z obserwacji (`decode_observation`), więc działa bez env. Kandydaci ruchów: `abalone_rl.env.afterstates(state, player, ...)` — wspólne dla `learn`, `predict` i `AbaloneEnv.legal_afterstates`. Uczy na CPU (mała sieć, ok. 85 kroków/s, ograniczeniem jest silnik w Pythonie).
+- `train.py` (katalog główny) — launcher narzędzia RAG-2: dodaje submoduł do `sys.path`, rejestruje `Abalone-v0`, dopisuje `TDLambda` do `ALGORITHMS` i woła `src.train.train()`. Hiperparametry w `hyperparams/{ALGO}.yml` w katalogu głównym, np. `.venv/Scripts/python.exe train.py --env Abalone-v0 --algo TDLambda --n-timesteps 200000` (także `--algo MaskablePPO`).
+- `evaluate.py` (katalog główny) — ocena według raportu: `.venv/Scripts/python.exe evaluate.py <model.zip> --opponent alphabeta2 --games 500` (połowa partii każdym kolorem, 4 losowe półruchy, punkty ± 95% CI, remisy, bilans kul). `evaluate.py` z narzędzia RAG-2 nie zna `TDLambda` — używaj tego.
 
-Testy: `.venv/Scripts/python.exe -m pytest` (pojedynczy: `-m pytest tests/test_engine.py::test_sumito_pushes`).
+Testy: `.venv/Scripts/python.exe -m pytest` (pojedynczy: `-m pytest tests/test_engine.py::test_sumito_pushes`). Szybkość: silnik ok. 2000 półruchów/s w losowych partiach, AlphaBeta d=2 ok. 0,05 s/ruch, d=3 ok. 0,5 s/ruch (w pozycji startowej).
 
 ## RAG-2 AI training tool (submoduł)
 

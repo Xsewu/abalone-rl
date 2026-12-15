@@ -1,0 +1,7 @@
+# Wariant pomocniczy (SB3 + maskowanie akcji), do porównania z agentem TD(λ).
+Abalone-v0:
+  n_timesteps: !!float 1e5
+  policy: MlpPolicy
+  n_steps: 2048
+  batch_size: 256
+  gamma: 0.99
