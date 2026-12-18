@@ -211,13 +211,57 @@ def groups(board: Sequence[int], player: int) -> List[Tuple[int, ...]]:
 
 
 def legal_moves(board: Sequence[int], player: int) -> List[Move]:
+    """Wszystkie legalne ruchy (te same i w tej samej kolejności co ``apply_move`` dla ``groups``).
+
+    Wersja szybka: grupy z ``groups`` są już własne i w linii, a planszę kopiujemy
+    dopiero po sprawdzeniu legalności — to najgorętsza pętla AlphaBety i treningu.
+    """
     moves: List[Move] = []
+    enemy = -player
     for group in groups(board, player):
+        n = len(group)
+        axis = group[1] - group[0] if n > 1 else 0
         for direction in OFFSETS:
-            outcome = apply_move(board, group, direction, player)
-            if outcome is not None:
-                new_board, captured, is_push = outcome
-                moves.append(Move(group, direction, captured, is_push, tuple(new_board)))
+            if n == 1 or direction == axis or direction == -axis:  # in-line, ewentualnie sumito
+                cur = (group[-1] if direction > 0 else group[0]) + direction
+                enemies = 0
+                captured = 0
+                while True:
+                    piece = board[cur]
+                    if piece == EMPTY:
+                        break
+                    if piece == enemy:
+                        enemies += 1
+                        if enemies >= n:
+                            break
+                    elif piece == player or not enemies:  # własna kula albo ściana bez sumito
+                        enemies = n
+                        break
+                    else:  # ściana za kulami przeciwnika
+                        captured = 1
+                        break
+                    cur += direction
+                if enemies >= n:
+                    continue
+                new_board = list(board)
+                if enemies:
+                    # kule przeciwnika przesuwają się o jedno pole: wystarczy dopisać ostatnią
+                    if not captured:
+                        new_board[cur] = enemy
+                for i in group:
+                    new_board[i] = EMPTY
+                for i in group:
+                    new_board[i + direction] = player
+                moves.append(Move(group, direction, captured, enemies > 0, tuple(new_board)))
+            else:  # broadside: wszystkie pola docelowe puste
+                if any(board[i + direction] != EMPTY for i in group):
+                    continue
+                new_board = list(board)
+                for i in group:
+                    new_board[i] = EMPTY
+                for i in group:
+                    new_board[i + direction] = player
+                moves.append(Move(group, direction, 0, False, tuple(new_board)))
     return moves
 
 

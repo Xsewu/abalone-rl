@@ -10,3 +10,41 @@ Abalone-v0:
   capture_reward: 0.1
   draw_reward: 0.0
   hidden_size: 128
+
+# Etapy ze startami z puli końcówek i środka partii (harmonogram 60/30/10% -> 10/30/60%).
+Abalone-Pool-v0:
+  n_timesteps: !!float 2e5
+  policy: MlpPolicy
+  learning_rate: 0.001
+  lambda_: 0.7
+  gamma: 0.99
+  beta: 0.05
+  epsilon: 0.1
+  capture_reward: 0.1
+  draw_reward: 0.0
+  hidden_size: 128
+
+Abalone-AB2-Pool-v0:
+  n_timesteps: !!float 1e5
+  policy: MlpPolicy
+  learning_rate: 0.001
+  lambda_: 0.7
+  gamma: 0.99
+  beta: 0.05
+  epsilon: 0.1
+  capture_reward: 0.1
+  draw_reward: 0.0
+  hidden_size: 128
+
+# Etap 3: gra z zamrożoną wersją modelu, ABALONE_FROZEN_MODEL=<model.zip>.
+Abalone-Frozen-Pool-v0:
+  n_timesteps: !!float 2e5
+  policy: MlpPolicy
+  learning_rate: 0.001
+  lambda_: 0.7
+  gamma: 0.99
+  beta: 0.05
+  epsilon: 0.1
+  capture_reward: 0.1
+  draw_reward: 0.0
+  hidden_size: 128

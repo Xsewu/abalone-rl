@@ -9,11 +9,12 @@ gdzie Φ liczone jest na stanach, w których agent ma ruch, a dla stanu końcowe
 Algorytm TD(λ) na stanach po akcji liczy własne nagrody z danych silnika
 (``legal_afterstates``, ``info``), więc ta nagroda służy głównie algorytmom SB3.
 
-Remis po 200 półruchach to zwykłe zakończenie partii (``terminated=True``), nie
-obcięcie — środowiska nie rejestruje się z ``max_episode_steps``.
+Remis po MAX_PLIES (300) półruchach albo po trzykrotnym powtórzeniu pozycji to zwykłe
+zakończenie partii (``terminated=True``), nie obcięcie — środowiska nie rejestruje się z ``max_episode_steps``.
 """
 from __future__ import annotations
 
+import os
 import random
 from typing import Any, Dict, List, NamedTuple, Optional, Union
 
@@ -24,16 +25,26 @@ from gymnasium import spaces
 from ..agents import AlphaBetaAgent, RandomAgent
 from ..engine.board import BLACK, WHITE, Move, apply_move
 from ..engine.game import GameState
-from ..features import OBS_SIZE, observation, potential
+from ..features import OBS_SIZE, observation, observations, potential, potentials
 from .actions import N_ACTIONS, decode, encode
 
 OpponentSpec = Union[str, Any]
 
 
 def make_opponent(spec: OpponentSpec, seed: Optional[int] = None):
-    """'random', 'alphabeta1'..'alphabeta3' albo gotowy obiekt z metodą ``select_move(state)``."""
+    """'random', 'alphabeta1'..'alphabeta3', 'model:<plik.zip>' (zapisany TDLambda),
+    'frozen' (model ze zmiennej środowiskowej ABALONE_FROZEN_MODEL) albo obiekt z ``select_move(state)``."""
     if not isinstance(spec, str):
         return spec
+    if spec == "frozen":
+        path = os.environ.get("ABALONE_FROZEN_MODEL")
+        if not path:
+            raise ValueError("Przeciwnik 'frozen' wymaga zmiennej ABALONE_FROZEN_MODEL=<model.zip>")
+        spec = f"model:{path}"
+    if spec.startswith("model:"):
+        from ..agents.td_lambda import TDLambda  # import tutaj: td_lambda importuje env
+
+        return TDLambda.load(spec[len("model:"):], device="cpu")
     if spec == "random":
         return RandomAgent(seed)
     if spec.startswith("alphabeta"):
@@ -62,20 +73,45 @@ def terminal_reward(state: GameState, player: int, draw_reward: float) -> float:
 
 def afterstates(state: GameState, player: int, capture_reward: float, draw_reward: float) -> List[Afterstate]:
     """Legalne ruchy ``player`` (musi mieć ruch) ze stanami po akcji z jego perspektywy."""
+    moves = state.legal_moves()
+    if not moves:
+        return []
+    # obserwacje i Φ liczone wektorowo dla wszystkich kandydatów (gorąca pętla treningu)
+    boards = np.array([m.board for m in moves], dtype=np.int8)
+    captured = np.array([m.captured for m in moves])
+    lost = state.lost
+    obs = observations(boards, player, np.full(len(moves), lost[player]), lost[-player] + captured,
+                       np.full(len(moves), state.ply + 1))
+    phis = potentials(boards, player)
     result = []
-    for move in state.legal_moves():
+    for k, move in enumerate(moves):
         after = state.play(move)
         terminal = after.is_terminal
         result.append(
             Afterstate(
                 action=encode(move.marbles, move.direction, player),
-                observation=observation(after, player),
+                observation=obs[k],
                 reward=capture_reward * move.captured + terminal_reward(after, player, draw_reward),
                 terminal=terminal,
-                potential=0.0 if terminal else potential(after.board, player),
+                potential=0.0 if terminal else float(phis[k]),
             )
         )
     return result
+
+
+def load_positions(path, which: str) -> List[GameState]:
+    """Pozycje z puli (``experiments/build_positions.py``); ``which`` = "mid" albo "end"."""
+    data = np.load(path)
+    fields = ("board", "to_move", "lost_black", "lost_white", "ply")
+    return [
+        GameState(board=tuple(int(x) for x in b), to_move=int(t),
+                  captured=((BLACK, int(lb)), (WHITE, int(lw))), ply=int(p))
+        for b, t, lb, lw, p in zip(*(data[f"{which}_{f}"] for f in fields))
+    ]
+
+
+# Udziały startów (końcówka, środek partii, pozycja standardowa) na początku i na końcu treningu.
+START_SCHEDULE = ((0.6, 0.3, 0.1), (0.1, 0.3, 0.6))
 
 
 class AbaloneEnv(gym.Env):
@@ -91,6 +127,7 @@ class AbaloneEnv(gym.Env):
         beta: float = 0.05,
         gamma: float = 0.99,
         render_mode: Optional[str] = None,
+        positions: Optional[str] = None,
     ):
         super().__init__()
         self.observation_space = spaces.Box(0.0, 1.0, shape=(OBS_SIZE,), dtype=np.float32)
@@ -108,6 +145,26 @@ class AbaloneEnv(gym.Env):
         self.opponent = make_opponent(opponent)
         self.state = GameState()
         self.agent_color = BLACK
+        # Starty z puli (bez puli zawsze pozycja standardowa). ``progress`` (0..1) ustawia algorytm
+        # przed każdym ``reset()``; udziały startów zmieniają się liniowo według START_SCHEDULE.
+        self.pools = [load_positions(positions, "end"), load_positions(positions, "mid")] if positions else None
+        self.progress = 0.0
+
+    def start_probs(self):
+        """Udziały startów (końcówka, środek, standard) przy bieżącym ``progress``."""
+        (a, b) = START_SCHEDULE
+        p = min(max(self.progress, 0.0), 1.0)
+        return tuple(x + (y - x) * p for x, y in zip(a, b))
+
+    def _sample_start(self) -> GameState:
+        if self.pools:
+            kind = self._rng.choices(range(3), weights=self.start_probs())[0]
+            if kind < 2:
+                return self._rng.choice(self.pools[kind])
+        state = GameState()
+        for _ in range(self.opening_random_plies):
+            state = state.play(self._rng.choice(state.legal_moves()))
+        return state
 
     # --- konfiguracja ----------------------------------------------------------
     def set_opponent(self, opponent: OpponentSpec) -> None:
@@ -124,14 +181,20 @@ class AbaloneEnv(gym.Env):
         options = options or {}
         color = options.get("agent_color", self.fixed_color)
         self.agent_color = color if color is not None else self._rng.choice((BLACK, WHITE))
-        self.state = options.get("state") or GameState()
-
-        for _ in range(options.get("opening_random_plies", self.opening_random_plies)):
-            if self.state.is_terminal:
+        while True:
+            if "state" in options or "opening_random_plies" in options:
+                self.state = options.get("state") or GameState()
+                for _ in range(options.get("opening_random_plies", self.opening_random_plies)):
+                    if self.state.is_terminal:
+                        break
+                    self.state = self.state.play(self._rng.choice(self.state.legal_moves()))
+            else:
+                self.state = self._sample_start()
+            if not self.state.is_terminal and self.state.to_move != self.agent_color:
+                self.state = self.state.play(self.opponent.select_move(self.state))
+            # pozycja z puli może skończyć się już odpowiedzią przeciwnika; wtedy losujemy inną
+            if not self.state.is_terminal or "state" in options or not self.pools:
                 break
-            self.state = self.state.play(self._rng.choice(self.state.legal_moves()))
-        if not self.state.is_terminal and self.state.to_move != self.agent_color:
-            self.state = self.state.play(self.opponent.select_move(self.state))
         return self._obs(), self._info()
 
     def step(self, action: int):

@@ -261,3 +261,51 @@ def test_draw_after_ply_limit():
 def test_illegal_move_raises():
     with pytest.raises(ValueError):
         GameState().play_marbles([to_index("E5")], E)
+
+
+def test_fast_legal_moves_match_apply_move():
+    """Szybki generator = ``apply_move`` dla każdej grupy i kierunku (te same ruchy, ta sama kolejność)."""
+    import random as _random
+
+    from abalone_rl.engine.board import OFFSETS, apply_move, groups, legal_moves
+
+    rng = _random.Random(1)
+    checked = 0
+    for _ in range(30):
+        state = GameState()
+        while not state.is_terminal:
+            for player in (BLACK, WHITE):
+                expected = []
+                for group in groups(state.board, player):
+                    for d in OFFSETS:
+                        out = apply_move(state.board, group, d, player)
+                        if out is not None:
+                            expected.append((group, d, out[1], out[2], tuple(out[0])))
+                assert [tuple(m) for m in legal_moves(state.board, player)] == expected
+                checked += 1
+            moves = state.legal_moves()
+            # przewaga zbić, żeby trafiały się sumito i wypchnięcia
+            pushes = [m for m in moves if m.is_push]
+            state = state.play(rng.choice(pushes) if pushes and rng.random() < 0.5 else rng.choice(moves))
+    assert checked > 1000
+
+
+def test_threefold_repetition_is_a_draw():
+    """Obie strony przestawiają kulę tam i z powrotem: trzecie wystąpienie pozycji kończy partię remisem."""
+    state = GameState()
+
+    def shuttle(s):
+        # pojedyncza kula gracza na ruchu, którą da się przesunąć i cofnąć
+        for m in s.legal_moves():
+            if len(m.marbles) == 1 and not m.captured:
+                back = (m.marbles[0] + m.direction,), -m.direction
+                return m, back
+        raise AssertionError
+
+    (b, b_back), (w, w_back) = shuttle(state), shuttle(state.play(shuttle(state)[0]))
+    plan = [b, w, b_back, w_back] * 2
+    for i, move in enumerate(plan):
+        assert not state.is_terminal
+        state = state.play(move) if hasattr(move, "board") else state.play_marbles(*move)
+    assert state.repetitions == 3 and state.is_terminal and state.is_draw
+    assert state.result_for(BLACK) == 0.5 and state.ply == 8

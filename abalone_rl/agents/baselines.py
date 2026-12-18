@@ -5,7 +5,7 @@ import math
 import random
 from typing import List, Optional, Sequence, Tuple
 
-from ..engine.board import BLACK, OFFSETS, PLAYABLE, WHITE, Move, legal_moves
+from ..engine.board import PLAYABLE, Move, legal_moves
 from ..engine.game import WIN_CAPTURES, GameState
 
 INITIAL_MARBLES = 14
@@ -50,23 +50,22 @@ class AlphaBetaAgent:
             raise ValueError("Głębokość musi wynosić co najmniej 1")
         self.depth = depth
         self.rng = random.Random(seed)
+        self._base = {i: self.MARBLE + max(0.0, self.CENTER_WEIGHT - 0.01 * DISTANCE_FROM_CENTER[i]) for i in PLAYABLE}
 
     # --- ocena -----------------------------------------------------------
     def evaluate(self, board: Sequence[int], player: int) -> float:
+        # spójność liczona po parach sąsiadów (3 kierunki "do przodu"), każda para daje premię obu kulom
+        base, pair = self._base, 2 * self.COHESION
         own = opp = 0
         score = 0.0
         for idx in PLAYABLE:
             piece = board[idx]
-            if piece != BLACK and piece != WHITE:
-                continue
-            value = self.MARBLE + max(0.0, self.CENTER_WEIGHT - 0.01 * DISTANCE_FROM_CENTER[idx])
-            value += self.COHESION * sum(1 for d in OFFSETS if board[idx + d] == piece)
             if piece == player:
                 own += 1
-                score += value
-            else:
+                score += base[idx] + pair * ((board[idx + 1] == piece) + (board[idx + 10] == piece) + (board[idx + 11] == piece))
+            elif piece == -player:
                 opp += 1
-                score -= value
+                score -= base[idx] + pair * ((board[idx + 1] == piece) + (board[idx + 10] == piece) + (board[idx + 11] == piece))
         if opp <= INITIAL_MARBLES - WIN_CAPTURES:
             return self.WIN_SCORE
         if own <= INITIAL_MARBLES - WIN_CAPTURES:
