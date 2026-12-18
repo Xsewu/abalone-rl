@@ -7,7 +7,11 @@ odsetki W/R/P, bilans kul i średnia długość partii. Sam silnik, bez torcha.
 import argparse
 import math
 import random
+import sys
 from multiprocessing import Pool
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from abalone_rl.engine import BLACK, WHITE, GameState
 from abalone_rl.env.abalone_env import make_opponent
